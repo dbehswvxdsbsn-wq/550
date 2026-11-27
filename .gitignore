@@ -12,7 +12,6 @@
 /.aistudio/
 /public/assets/aistudio/
 bun.lock
-firebase-applet-config.json
 
 
 

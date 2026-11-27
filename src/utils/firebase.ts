@@ -17,8 +17,6 @@ import {
   doc,
   getDocFromServer,
 } from 'firebase/firestore';
-import appletFirebaseConfig from '../../firebase-applet-config.json';
-
 export interface FirebaseAppletConfig {
   projectId: string;
   appId: string;
@@ -32,22 +30,34 @@ export interface FirebaseAppletConfig {
   recaptchaSiteKey?: string;
 }
 
+const configModules = import.meta.glob<
+  { default?: Partial<FirebaseAppletConfig> } & Partial<FirebaseAppletConfig>
+>('../../firebase-applet-config.json', { eager: true });
+const rawConfigModule = Object.values(configModules)[0];
+const appletFirebaseConfig: Partial<FirebaseAppletConfig> =
+  rawConfigModule?.default || rawConfigModule || {};
+
 const resolvedFirebaseConfig: FirebaseAppletConfig = {
   projectId:
-    (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim() || appletFirebaseConfig.projectId,
-  appId: (import.meta.env.VITE_FIREBASE_APP_ID || '').trim() || appletFirebaseConfig.appId,
-  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || '').trim() || appletFirebaseConfig.apiKey,
+    (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim() || appletFirebaseConfig.projectId || '',
+  appId: (import.meta.env.VITE_FIREBASE_APP_ID || '').trim() || appletFirebaseConfig.appId || '',
+  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || '').trim() || appletFirebaseConfig.apiKey || '',
   authDomain:
-    (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim() || appletFirebaseConfig.authDomain,
+    (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim() ||
+    appletFirebaseConfig.authDomain ||
+    '',
   firestoreDatabaseId:
     (import.meta.env.VITE_FIREBASE_DATABASE_ID || '').trim() ||
-    appletFirebaseConfig.firestoreDatabaseId,
+    appletFirebaseConfig.firestoreDatabaseId ||
+    '',
   storageBucket:
     (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim() ||
-    appletFirebaseConfig.storageBucket,
+    appletFirebaseConfig.storageBucket ||
+    '',
   messagingSenderId:
     (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim() ||
-    appletFirebaseConfig.messagingSenderId,
+    appletFirebaseConfig.messagingSenderId ||
+    '',
   measurementId: appletFirebaseConfig.measurementId || '',
   oAuthClientId: appletFirebaseConfig.oAuthClientId || '',
   recaptchaSiteKey: appletFirebaseConfig.recaptchaSiteKey || '',
