@@ -1,0 +1,753 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Pure token check (zero DB reads) for list queries & admin bootstrap
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'dbehswvxdsbsn@gmail.com' ||
+        request.auth.token.email == 'hhsiggidfhkgogfc@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.role in ['superadmin', 'admin'] &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+          'id', 'userCode', 'username', 'displayName', 'level', 'vipLevel',
+          'coins', 'diamonds', 'country', 'countryFlag', 'role',
+          'isMuted', 'isBanned', 'online', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userCode', 'username', 'displayName', 'email', 'avatar',
+          'coverImage', 'bio', 'age', 'gender', 'level', 'vipLevel',
+          'coins', 'diamonds', 'country', 'countryFlag', 'followersCount',
+          'followingCount', 'friendsCount', 'likesCount', 'visitorsCount',
+          'agencyId', 'agencyName', 'agencyRole', 'activeFrameId',
+          'activeEntranceId', 'activeBadgeId', 'activeBubbleId', 'role',
+          'isMuted', 'isBanned', 'online', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.userCode is string && data.userCode.size() >= 1 && data.userCode.size() <= 32 &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        isOptionalString(data, 'email', 180) &&
+        isOptionalString(data, 'avatar', 4096) &&
+        isOptionalString(data, 'coverImage', 2048) &&
+        isOptionalString(data, 'bio', 300) &&
+        (!( 'age' in data ) || (data.age is number && data.age >= 13 && data.age <= 120)) &&
+        (!( 'gender' in data ) || (data.gender in ['male', 'female'])) &&
+        data.level is number && data.level >= 1 && data.level <= 200 &&
+        data.vipLevel is number && data.vipLevel >= 0 && data.vipLevel <= 15 &&
+        data.coins is number && data.coins >= 0 &&
+        data.diamonds is number && data.diamonds >= 0 &&
+        data.country is string && data.country.size() <= 64 &&
+        data.countryFlag is string && data.countryFlag.size() <= 16 &&
+        isOptionalNumber(data, 'followersCount') &&
+        isOptionalNumber(data, 'followingCount') &&
+        isOptionalNumber(data, 'friendsCount') &&
+        isOptionalNumber(data, 'likesCount') &&
+        isOptionalNumber(data, 'visitorsCount') &&
+        isOptionalString(data, 'agencyId', 128) &&
+        isOptionalString(data, 'agencyName', 80) &&
+        (!( 'agencyRole' in data ) || (data.agencyRole in ['none', 'host', 'manager', 'owner'])) &&
+        isOptionalString(data, 'activeFrameId', 128) &&
+        isOptionalString(data, 'activeEntranceId', 128) &&
+        isOptionalString(data, 'activeBadgeId', 128) &&
+        isOptionalString(data, 'activeBubbleId', 128) &&
+        data.role in ['user', 'host', 'moderator', 'agent', 'admin', 'superadmin'] &&
+        data.isMuted is bool &&
+        data.isBanned is bool &&
+        data.online is bool &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll([
+          'id', 'userCode', 'username', 'displayName', 'level', 'vipLevel', 'online'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userCode', 'username', 'displayName', 'avatar', 'country',
+          'countryFlag', 'level', 'vipLevel', 'activeFrameId',
+          'activeEntranceId', 'activeBadgeId', 'activeBubbleId', 'online', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.userCode is string && data.userCode.size() >= 1 && data.userCode.size() <= 32 &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        isOptionalString(data, 'avatar', 4096) &&
+        isOptionalString(data, 'country', 64) &&
+        isOptionalString(data, 'countryFlag', 16) &&
+        data.level is number && data.level >= 1 && data.level <= 200 &&
+        data.vipLevel is number && data.vipLevel >= 0 && data.vipLevel <= 15 &&
+        isOptionalString(data, 'activeFrameId', 128) &&
+        isOptionalString(data, 'activeEntranceId', 128) &&
+        isOptionalString(data, 'activeBadgeId', 128) &&
+        isOptionalString(data, 'activeBubbleId', 128) &&
+        data.online is bool &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidInventoryRecord(data) {
+      return data.keys().hasAll(['id', 'userId', 'itemId', 'purchasedAt', 'expiresAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'itemId', 'purchasedAt', 'expiresAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.itemId) &&
+        data.purchasedAt is string && data.purchasedAt.size() <= 40 &&
+        data.expiresAt is string && data.expiresAt.size() <= 40;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+          'id', 'roomNo', 'title', 'category', 'type', 'ownerId', 'ownerName',
+          'seatCount', 'seats', 'moderators', 'bannedUserIds',
+          'onlineViewersCount', 'totalDiamondsEarned'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomNo', 'title', 'description', 'coverImage', 'backgroundId',
+          'backgroundUrl', 'category', 'type', 'password', 'ownerId', 'ownerName',
+          'ownerAvatar', 'seatCount', 'seats', 'moderators', 'bannedUserIds',
+          'onlineViewersCount', 'totalDiamondsEarned', 'tags', 'currentMusicTrack',
+          'isLocked', 'announcement', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.roomNo is string && data.roomNo.size() >= 1 && data.roomNo.size() <= 24 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        isOptionalString(data, 'description', 240) &&
+        isOptionalString(data, 'coverImage', 2048) &&
+        isOptionalString(data, 'backgroundId', 128) &&
+        isOptionalString(data, 'backgroundUrl', 2048) &&
+        data.category in ['all', 'chat', 'music', 'games', 'vip', 'official', 'agency', 'celebrity'] &&
+        data.type in ['public', 'password', 'vip', 'official'] &&
+        isOptionalString(data, 'password', 32) &&
+        isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60 &&
+        isOptionalString(data, 'ownerAvatar', 4096) &&
+        data.seatCount is number && data.seatCount >= 4 && data.seatCount <= 24 &&
+        data.seats is list && data.seats.size() >= 1 && data.seats.size() <= 24 && data.seats[0] is map &&
+        data.moderators is list && data.moderators.size() <= 20 && (data.moderators.size() == 0 || data.moderators[0] is string) &&
+        data.bannedUserIds is list && data.bannedUserIds.size() <= 200 && (data.bannedUserIds.size() == 0 || data.bannedUserIds[0] is string) &&
+        data.onlineViewersCount is number && data.onlineViewersCount >= 0 &&
+        data.totalDiamondsEarned is number && data.totalDiamondsEarned >= 0 &&
+        (!( 'tags' in data ) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string))) &&
+        isOptionalString(data, 'currentMusicTrack', 120) &&
+        isOptionalBool(data, 'isLocked') &&
+        isOptionalString(data, 'announcement', 300) &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidGiftSnapshotMap(g) {
+      return g is map &&
+        g.keys().hasAll(['id', 'name', 'nameAr', 'category', 'coinPrice', 'diamondReward', 'icon', 'accentColor', 'animationType', 'soundEffect']) &&
+        g.keys().hasOnly([
+          'id', 'name', 'nameAr', 'category', 'coinPrice', 'diamondReward',
+          'icon', 'imageUrl', 'videoUrl', 'soundUrl', 'effectDurationSec',
+          'accentColor', 'animationType', 'soundEffect', 'isLucky'
+        ]) &&
+        isValidId(g.id) &&
+        g.name is string && g.name.size() <= 80 &&
+        g.nameAr is string && g.nameAr.size() <= 80 &&
+        g.icon is string && g.icon.size() <= 32 &&
+        isOptionalString(g, 'imageUrl', 2048) &&
+        isOptionalString(g, 'videoUrl', 2048) &&
+        isOptionalString(g, 'soundUrl', 2048);
+    }
+
+    function isValidRoomMessage(data) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'senderId', 'senderName', 'vipLevel', 'level', 'timestamp'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'senderId', 'senderName', 'senderAvatar',
+          'vipLevel', 'level', 'text', 'isSystem', 'giftData', 'timestamp', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.roomId) &&
+        isValidId(data.senderId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        isOptionalString(data, 'senderAvatar', 4096) &&
+        data.vipLevel is number && data.vipLevel >= 0 && data.vipLevel <= 15 &&
+        data.level is number && data.level >= 0 && data.level <= 200 &&
+        isOptionalString(data, 'text', 500) &&
+        isOptionalBool(data, 'isSystem') &&
+        (!( 'giftData' in data ) || (
+          data.giftData is map &&
+          data.giftData.keys().hasOnly(['giftId', 'giftName', 'giftIcon', 'giftCount', 'targetUserName', 'totalCoins'])
+        )) &&
+        data.timestamp is string && data.timestamp.size() <= 40 &&
+        isOptionalNumber(data, 'createdAt');
+    }
+
+    function isValidRoomLiveEvent(data) {
+      return data.keys().hasAll(['id', 'kind', 'roomId', 'senderId', 'senderName', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'kind', 'roomId', 'senderId', 'senderName', 'senderAvatar',
+          'senderVipLevel', 'senderLevel', 'createdAt', 'gift', 'targetSeats',
+          'targetNames', 'count', 'comboHits', 'isLucky', 'luckyMultiplier',
+          'luckyWinCoins', 'tierName', 'totalCoinsPool', 'rewardGifts',
+          'rocketLevel', 'rocketNameAr', 'rocketIcon', 'rewardCoins',
+          'seatIndex', 'emoji', 'text', 'isSystem', 'timestamp'
+        ]) &&
+        isValidId(data.id) &&
+        data.kind in ['gift_throw', 'lucky_bag', 'rocket_explosion', 'seat_emoji', 'chat_message'] &&
+        isValidId(data.roomId) &&
+        isValidId(data.senderId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        isOptionalString(data, 'senderAvatar', 4096) &&
+        isOptionalNumber(data, 'senderVipLevel') &&
+        isOptionalNumber(data, 'senderLevel') &&
+        data.createdAt is number &&
+        (!( 'gift' in data ) || isValidGiftSnapshotMap(data.gift)) &&
+        (!( 'targetSeats' in data ) || (data.targetSeats is list && data.targetSeats.size() <= 24 && (data.targetSeats.size() == 0 || data.targetSeats[0] is number))) &&
+        isOptionalString(data, 'targetNames', 300) &&
+        isOptionalNumber(data, 'count') &&
+        isOptionalNumber(data, 'comboHits') &&
+        isOptionalBool(data, 'isLucky') &&
+        isOptionalNumber(data, 'luckyMultiplier') &&
+        isOptionalNumber(data, 'luckyWinCoins') &&
+        isOptionalString(data, 'tierName', 80) &&
+        isOptionalNumber(data, 'totalCoinsPool') &&
+        (!( 'rewardGifts' in data ) || (data.rewardGifts is list && data.rewardGifts.size() <= 10 && (data.rewardGifts.size() == 0 || data.rewardGifts[0] is map))) &&
+        isOptionalNumber(data, 'rocketLevel') &&
+        isOptionalString(data, 'rocketNameAr', 80) &&
+        isOptionalString(data, 'rocketIcon', 32) &&
+        isOptionalNumber(data, 'rewardCoins') &&
+        isOptionalNumber(data, 'seatIndex') &&
+        isOptionalString(data, 'emoji', 32) &&
+        isOptionalString(data, 'text', 500) &&
+        isOptionalBool(data, 'isSystem') &&
+        isOptionalString(data, 'timestamp', 40);
+    }
+
+    function isValidGift(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'nameAr', 'category', 'coinPrice', 'diamondReward',
+          'icon', 'accentColor', 'animationType', 'soundEffect', 'descriptionAr'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'nameAr', 'category', 'coinPrice', 'diamondReward',
+          'icon', 'imageUrl', 'videoUrl', 'soundUrl', 'effectDurationSec',
+          'accentColor', 'animationType', 'soundEffect', 'vipMinLevel',
+          'isLucky', 'isStarterDefault', 'descriptionAr', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 80 &&
+        data.category in ['classic', 'luxury', 'romantic', 'magic', 'vip', 'lucky', 'cp', 'celebrity'] &&
+        data.coinPrice is number && data.coinPrice >= 1 &&
+        data.diamondReward is number && data.diamondReward >= 0 &&
+        data.icon is string && data.icon.size() <= 32 &&
+        isOptionalString(data, 'imageUrl', 2048) &&
+        isOptionalString(data, 'videoUrl', 2048) &&
+        isOptionalString(data, 'soundUrl', 2048) &&
+        isOptionalNumber(data, 'effectDurationSec') &&
+        data.accentColor is string && data.accentColor.size() <= 64 &&
+        data.animationType in ['particle', 'svga', 'luxury_banner', 'explosion', 'lollipop_matrix'] &&
+        data.soundEffect in ['chime', 'fanfare', 'roar', 'magic', 'laser', 'applause', 'slot', 'dice'] &&
+        isOptionalNumber(data, 'vipMinLevel') &&
+        isOptionalBool(data, 'isLucky') &&
+        isOptionalBool(data, 'isStarterDefault') &&
+        data.descriptionAr is string && data.descriptionAr.size() <= 240 &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidStoreItem(data) {
+      return data.keys().hasAll([
+          'id', 'type', 'nameAr', 'nameEn', 'priceCoins', 'durationDays',
+          'previewUrl', 'previewGradient', 'icon', 'descriptionAr'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'type', 'nameAr', 'nameEn', 'priceCoins', 'durationDays',
+          'previewUrl', 'videoUrl', 'effectDurationSec', 'previewGradient',
+          'icon', 'vipLevelReq', 'descriptionAr', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.type in ['frame', 'entrance', 'badge', 'bubble'] &&
+        data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 80 &&
+        data.nameEn is string && data.nameEn.size() <= 80 &&
+        data.priceCoins is number && data.priceCoins >= 0 &&
+        data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 3650 &&
+        data.previewUrl is string && data.previewUrl.size() <= 2048 &&
+        isOptionalString(data, 'videoUrl', 2048) &&
+        isOptionalNumber(data, 'effectDurationSec') &&
+        data.previewGradient is string && data.previewGradient.size() <= 120 &&
+        data.icon is string && data.icon.size() <= 32 &&
+        isOptionalNumber(data, 'vipLevelReq') &&
+        data.descriptionAr is string && data.descriptionAr.size() <= 240 &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidRoomBackground(data) {
+      return data.keys().hasAll(['id', 'nameAr', 'imageUrl']) &&
+        data.keys().hasOnly(['id', 'nameAr', 'imageUrl', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 80 &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 2048 &&
+        isOptionalString(data, 'createdAt', 40) &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'type', 'coinsDelta', 'diamondsDelta',
+          'details', 'timestamp', 'status'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userName', 'type', 'coinsDelta', 'diamondsDelta',
+          'details', 'timestamp', 'status', 'referenceId', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
+        data.type in [
+          'recharge', 'gift_sent', 'gift_received', 'lucky_win',
+          'vip_purchase', 'item_purchase', 'exchange_diamonds', 'withdrawal',
+          'agent_recharge_payout', 'agency_commission', 'admin_adjustment'
+        ] &&
+        data.coinsDelta is number &&
+        data.diamondsDelta is number &&
+        data.details is string && data.details.size() <= 300 &&
+        data.timestamp is string && data.timestamp.size() <= 40 &&
+        data.status in ['completed', 'pending', 'rejected'] &&
+        isOptionalString(data, 'referenceId', 128) &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidAgency(data) {
+      return data.keys().hasAll([
+          'id', 'agencyNo', 'name', 'ownerId', 'ownerName', 'hostCount',
+          'activeHostsCount', 'totalDiamondsEarned', 'netProfitsUSD',
+          'commissionRate', 'status', 'targetDiamondsMonthly', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'agencyNo', 'name', 'logo', 'ownerId', 'ownerName', 'hostCount',
+          'activeHostsCount', 'totalDiamondsEarned', 'netProfitsUSD',
+          'commissionRate', 'status', 'targetDiamondsMonthly', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.agencyNo is string && data.agencyNo.size() >= 1 && data.agencyNo.size() <= 32 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isOptionalString(data, 'logo', 2048) &&
+        isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60 &&
+        data.hostCount is number && data.hostCount >= 0 &&
+        data.activeHostsCount is number && data.activeHostsCount >= 0 &&
+        data.totalDiamondsEarned is number && data.totalDiamondsEarned >= 0 &&
+        data.netProfitsUSD is number && data.netProfitsUSD >= 0 &&
+        data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100 &&
+        data.status in ['active', 'pending', 'suspended'] &&
+        data.targetDiamondsMonthly is number && data.targetDiamondsMonthly >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidRechargeAgent(data) {
+      return data.keys().hasAll([
+          'id', 'agentCode', 'name', 'balanceCoins', 'totalRechargedCoins',
+          'totalOperations', 'commissionEarnedCoins', 'commissionRate', 'status'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'agentCode', 'name', 'avatar', 'balanceCoins',
+          'totalRechargedCoins', 'totalOperations', 'commissionEarnedCoins',
+          'commissionRate', 'status', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.agentCode is string && data.agentCode.size() >= 1 && data.agentCode.size() <= 32 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        isOptionalString(data, 'avatar', 2048) &&
+        data.balanceCoins is number && data.balanceCoins >= 0 &&
+        data.totalRechargedCoins is number && data.totalRechargedCoins >= 0 &&
+        data.totalOperations is number && data.totalOperations >= 0 &&
+        data.commissionEarnedCoins is number && data.commissionEarnedCoins >= 0 &&
+        data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100 &&
+        data.status in ['active', 'paused'] &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['id']) &&
+        data.keys().hasOnly([
+          'id', 'winRatePercent', 'lowMultiplierWeight', 'midMultiplierWeight',
+          'highMultiplierWeight', 'megaComboThreshold', 'provider', 'appId',
+          'note', 'winnerName', 'winnerAvatar', 'roomTitle', 'giftName',
+          'giftIcon', 'giftImageUrl', 'amountWon', 'comboTotalCoins',
+          'multiplier', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isOptionalNumber(data, 'winRatePercent') &&
+        isOptionalNumber(data, 'lowMultiplierWeight') &&
+        isOptionalNumber(data, 'midMultiplierWeight') &&
+        isOptionalNumber(data, 'highMultiplierWeight') &&
+        isOptionalNumber(data, 'megaComboThreshold') &&
+        (!( 'provider' in data ) || (data.provider in ['self_hosted', 'agora'])) &&
+        isOptionalString(data, 'appId', 128) &&
+        isOptionalString(data, 'note', 300) &&
+        isOptionalString(data, 'winnerName', 60) &&
+        isOptionalString(data, 'winnerAvatar', 4096) &&
+        isOptionalString(data, 'roomTitle', 80) &&
+        isOptionalString(data, 'giftName', 80) &&
+        isOptionalString(data, 'giftIcon', 32) &&
+        isOptionalString(data, 'giftImageUrl', 2048) &&
+        isOptionalNumber(data, 'amountWon') &&
+        isOptionalNumber(data, 'comboTotalCoins') &&
+        isOptionalNumber(data, 'multiplier') &&
+        isOptionalNumber(data, 'createdAt') &&
+        isOptionalString(data, 'updatedAt', 40);
+    }
+
+    // =========================================================================
+    // Collection Match Blocks
+    // =========================================================================
+
+    // Startup connection check document (/test/connection)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // Admins Registry
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || isOwner(adminId));
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isValidId(adminId) && isAdmin() && isValidAdminRecord(incoming()) && incoming().uid == adminId;
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    // Private User Account & Wallet (PII Isolated to Owner or Admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.id == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isValidId(userId) && isVerifiedUser() && isValidUserAccount(incoming()) && incoming().id == userId && (
+        isAdmin() ||
+        (
+          isVerifiedOwner(userId) &&
+          incoming().role == 'user' &&
+          incoming().vipLevel == 0 &&
+          incoming().level == 1 &&
+          incoming().coins <= 5000 &&
+          incoming().diamonds == 0 &&
+          incoming().isBanned == false &&
+          incoming().isMuted == false
+        )
+      );
+
+      allow update: if isValidId(userId) && isVerifiedUser() && isValidUserAccount(incoming()) && incoming().id == existing().id && (
+        isAdmin() ||
+        (
+          isVerifiedOwner(userId) &&
+          incoming().role == existing().role &&
+          incoming().isBanned == existing().isBanned &&
+          incoming().isMuted == existing().isMuted && (
+            // Action: Profile edit
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'avatar', 'coverImage', 'bio', 'country',
+              'countryFlag', 'age', 'gender', 'online', 'updatedAt'
+            ]) ||
+            // Action: Cosmetics equip
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'activeFrameId', 'activeEntranceId', 'activeBadgeId', 'activeBubbleId', 'updatedAt'
+            ]) ||
+            // Action: Wallet/VIP/Level spend or conversion sync (VIP upgrade requires coin spend)
+            (
+              incoming().coins >= 0 &&
+              incoming().diamonds >= 0 &&
+              (incoming().vipLevel == existing().vipLevel || incoming().coins < existing().coins) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'coins', 'diamonds', 'level', 'vipLevel', 'userCode', 'updatedAt'
+              ])
+            )
+          )
+        )
+      );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Master Gate Subcollection: Purchased Store Inventory
+      match /inventory/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+        allow create: if isValidId(userId) && isValidId(itemId) && isVerifiedUser() &&
+          isValidInventoryRecord(incoming()) &&
+          incoming().id == itemId &&
+          incoming().userId == userId &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          exists(/databases/$(database)/documents/store_items/$(incoming().itemId)) &&
+          (isVerifiedOwner(userId) || isAdmin());
+        allow update: if isValidId(userId) && isValidId(itemId) && isVerifiedUser() &&
+          isValidInventoryRecord(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().itemId == existing().itemId &&
+          (isVerifiedOwner(userId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['expiresAt']);
+        allow delete: if isValidId(userId) && isValidId(itemId) && isAdmin();
+      }
+    }
+
+    // Public Voice Room Profiles (Zero PII)
+    match /public_profiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.id is string && resource.data.id.size() > 0;
+      allow create: if isValidId(userId) && isVerifiedUser() && isValidPublicProfile(incoming()) &&
+        incoming().id == userId && (isVerifiedOwner(userId) || isAdmin());
+      allow update: if isValidId(userId) && isVerifiedUser() && isValidPublicProfile(incoming()) &&
+        incoming().id == existing().id && (
+          isAdmin() ||
+          (
+            isVerifiedOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'userCode', 'username', 'displayName', 'avatar', 'country', 'countryFlag',
+              'level', 'vipLevel', 'activeFrameId', 'activeEntranceId',
+              'activeBadgeId', 'activeBubbleId', 'online', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Voice Rooms & Master-Gated Subcollections
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.ownerId is string && resource.data.ownerId.size() > 0;
+
+      allow create: if isValidId(roomId) && isVerifiedUser() && isValidRoom(incoming()) &&
+        incoming().id == roomId &&
+        (incoming().ownerId == request.auth.uid || isAdmin());
+
+      allow update: if isValidId(roomId) && isVerifiedUser() && isValidRoom(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId && (
+          isAdmin() ||
+          // Action: Room Owner Settings & Moderators
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'coverImage', 'backgroundId', 'backgroundUrl',
+              'type', 'password', 'seats', 'moderators', 'bannedUserIds',
+              'onlineViewersCount', 'totalDiamondsEarned', 'tags',
+              'currentMusicTrack', 'isLocked', 'announcement', 'updatedAt'
+            ])
+          ) ||
+          // Action: Room Moderator Controls
+          (
+            request.auth.uid in existing().moderators &&
+            !(request.auth.uid in existing().bannedUserIds) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'coverImage', 'backgroundId', 'backgroundUrl',
+              'seats', 'bannedUserIds', 'isLocked', 'announcement', 'updatedAt'
+            ])
+          ) ||
+          // Action: Non-banned Room Participant Seat / Viewer / Gift Diamond Update
+          (
+            !(request.auth.uid in existing().bannedUserIds) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'seats', 'onlineViewersCount', 'totalDiamondsEarned', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(roomId) && isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/rooms/$(roomId));
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+        allow create: if isValidId(roomId) && isValidId(messageId) && isVerifiedUser() &&
+          isValidRoomMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().roomId == roomId &&
+          incoming().senderId == request.auth.uid &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+          !(request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUserIds);
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(messageId) && isVerifiedUser() && (
+          existing().senderId == request.auth.uid ||
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+      }
+
+      match /live_events/{eventId} {
+        allow get: if isValidId(roomId) && isValidId(eventId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/rooms/$(roomId));
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+        allow create: if isValidId(roomId) && isValidId(eventId) && isVerifiedUser() &&
+          isValidRoomLiveEvent(incoming()) &&
+          incoming().id == eventId &&
+          incoming().roomId == roomId &&
+          incoming().senderId == request.auth.uid &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+          !(request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUserIds);
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(eventId) && isVerifiedUser() && (
+          existing().senderId == request.auth.uid || isAdmin()
+        );
+      }
+    }
+
+    // Admin-Managed Gift Catalog
+    match /gifts/{giftId} {
+      allow get: if isValidId(giftId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.id is string && resource.data.id.size() > 0;
+      allow create: if isValidId(giftId) && isAdmin() && isValidGift(incoming()) && incoming().id == giftId;
+      allow update: if isValidId(giftId) && isAdmin() && isValidGift(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(giftId) && isAdmin();
+    }
+
+    // Admin-Managed Royal Store Catalog
+    match /store_items/{itemId} {
+      allow get: if isValidId(itemId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.id is string && resource.data.id.size() > 0;
+      allow create: if isValidId(itemId) && isAdmin() && isValidStoreItem(incoming()) && incoming().id == itemId;
+      allow update: if isValidId(itemId) && isAdmin() && isValidStoreItem(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // Admin-Managed Room Backgrounds
+    match /room_backgrounds/{bgId} {
+      allow get: if isValidId(bgId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.id is string && resource.data.id.size() > 0;
+      allow create: if isValidId(bgId) && isAdmin() && isValidRoomBackground(incoming()) && incoming().id == bgId;
+      allow update: if isValidId(bgId) && isAdmin() && isValidRoomBackground(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(bgId) && isAdmin();
+    }
+
+    // Financial Ledger (Terminal State Locking)
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(txId) && isVerifiedUser() && isValidTransaction(incoming()) &&
+        incoming().id == txId &&
+        (incoming().userId == request.auth.uid || isAdmin());
+      allow update: if isValidId(txId) && isAdmin() && isValidTransaction(incoming()) &&
+        existing().status == 'pending' &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Host Agencies
+    match /agencies/{agencyId} {
+      allow get: if isValidId(agencyId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.id is string && resource.data.id.size() > 0;
+      allow create: if isValidId(agencyId) && isVerifiedUser() && isValidAgency(incoming()) &&
+        incoming().id == agencyId && (
+          isAdmin() ||
+          (incoming().ownerId == request.auth.uid && incoming().status == 'pending')
+        );
+      allow update: if isValidId(agencyId) && isAdmin() && isValidAgency(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'logo', 'hostCount', 'activeHostsCount', 'totalDiamondsEarned',
+          'netProfitsUSD', 'commissionRate', 'status', 'targetDiamondsMonthly', 'updatedAt'
+        ]);
+      allow delete: if isValidId(agencyId) && isAdmin();
+    }
+
+    // Recharge Agents (Zero PII)
+    match /agents/{agentId} {
+      allow get: if isValidId(agentId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.id is string && resource.data.id.size() > 0;
+      allow create: if isValidId(agentId) && isAdmin() && isValidRechargeAgent(incoming()) && incoming().id == agentId;
+      allow update: if isValidId(agentId) && isAdmin() && isValidRechargeAgent(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'avatar', 'balanceCoins', 'totalRechargedCoins',
+          'totalOperations', 'commissionEarnedCoins', 'commissionRate', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(agentId) && isAdmin();
+    }
+
+    // Global App Configuration
+    match /config/{configId} {
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.id is string && resource.data.id.size() > 0;
+      allow create: if isValidId(configId) && isVerifiedUser() && isValidAppConfig(incoming()) &&
+        incoming().id == configId && (
+          isAdmin() || configId == 'global_jackpot'
+        );
+      allow update: if isValidId(configId) && isVerifiedUser() && isValidAppConfig(incoming()) &&
+        incoming().id == existing().id && (
+          isAdmin() || (
+            configId == 'global_jackpot' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'winnerName', 'winnerAvatar', 'roomTitle', 'giftName', 'giftIcon',
+              'giftImageUrl', 'amountWon', 'comboTotalCoins', 'multiplier',
+              'createdAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+  }
+}

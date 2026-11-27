@@ -1,0 +1,10 @@
+{
+  "name": "Remix AuraVoice VIP - Social Audio Room \u0026 Agency Platform",
+  "description": "منصة الدردشة الصوتية الاجتماعية المتكاملة، الغرف الصوتية، نظام VIP، المحفظة والحقيبة، الهدايا التفاعلية، نظام الوكالات وشحن الرصيد، ولوحة تحكم الإدارة الشاملة.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
