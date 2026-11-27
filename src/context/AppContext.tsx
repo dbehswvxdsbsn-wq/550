@@ -64,6 +64,7 @@ import {
   publishGiftToFirestore,
   publishRoomBackgroundToFirestore,
   publishStoreItemToFirestore,
+  recordInventoryPurchaseToFirestore,
   recordTransactionToFirestore,
   sendRoomLiveEventToFirestore,
   sendRoomMessageToFirestore,
@@ -673,7 +674,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const processedCommandIdsRef = React.useRef<Set<string>>(new Set());
   const firestoreRoomIdsRef = React.useRef<Set<string>>(new Set());
   const roomLiveEventListenersRef = React.useRef<Set<(ev: RoomLiveEvent) => void>>(new Set());
-  const hasSeededFirestoreCatalogRef = React.useRef<boolean>(false);
+  const hasSeededFirestoreCatalogRef = React.useRef<{
+    gifts: boolean;
+    store: boolean;
+    backgrounds: boolean;
+    rooms: boolean;
+  }>({ gifts: false, store: false, backgrounds: false, rooms: false });
+  const hasFirestoreCatalogRef = React.useRef<{
+    gifts: boolean;
+    store: boolean;
+    backgrounds: boolean;
+    rooms: boolean;
+  }>({ gifts: false, store: false, backgrounds: false, rooms: false });
 
   const refreshAdminAuthStatus = React.useCallback(async () => {
     try {
@@ -905,19 +917,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!authReady || !firebaseUser) return;
 
     const unsubCatalogs = subscribeToFirestoreCatalogs({
-      onGifts: (fsGifts) => {
-        const clean = sanitizeRealGifts(fsGifts);
-        if (clean.length > 0) setGifts(clean);
+      onGifts: (fsGifts, meta) => {
+        if (fsGifts.length > 0) {
+          hasFirestoreCatalogRef.current.gifts = true;
+          const clean = sanitizeRealGifts(fsGifts);
+          setGifts(clean.length > 0 ? clean : [STARTER_DEFAULT_GIFT]);
+        } else if (meta?.isEmpty && meta?.serverSynced) {
+          if (
+            isVerifiedFirebaseAdmin(firebaseUser) &&
+            !hasSeededFirestoreCatalogRef.current.gifts
+          ) {
+            hasSeededFirestoreCatalogRef.current.gifts = true;
+            const localReal = sanitizeRealGifts(gifts);
+            if (localReal.length > 0) {
+              hasFirestoreCatalogRef.current.gifts = true;
+              localReal.forEach((g) => void publishGiftToFirestore(g).catch(() => {}));
+            }
+          } else if (hasFirestoreCatalogRef.current.gifts) {
+            setGifts([STARTER_DEFAULT_GIFT]);
+          }
+        }
       },
-      onStoreItems: (fsItems) => {
-        const clean = sanitizeRealStoreItems(fsItems);
-        if (clean.length > 0) setStoreItems(clean);
+      onStoreItems: (fsItems, meta) => {
+        if (fsItems.length > 0) {
+          hasFirestoreCatalogRef.current.store = true;
+          const clean = sanitizeRealStoreItems(fsItems);
+          setStoreItems(clean);
+        } else if (meta?.isEmpty && meta?.serverSynced) {
+          if (
+            isVerifiedFirebaseAdmin(firebaseUser) &&
+            !hasSeededFirestoreCatalogRef.current.store
+          ) {
+            hasSeededFirestoreCatalogRef.current.store = true;
+            const localReal = sanitizeRealStoreItems(storeItems);
+            if (localReal.length > 0) {
+              hasFirestoreCatalogRef.current.store = true;
+              localReal.forEach((s) => void publishStoreItemToFirestore(s).catch(() => {}));
+            }
+          } else if (hasFirestoreCatalogRef.current.store) {
+            setStoreItems([]);
+          }
+        }
       },
-      onBackgrounds: (fsBgs) => {
-        if (fsBgs.length > 0) setRoomBackgrounds(fsBgs);
+      onBackgrounds: (fsBgs, meta) => {
+        if (fsBgs.length > 0) {
+          hasFirestoreCatalogRef.current.backgrounds = true;
+          setRoomBackgrounds(fsBgs);
+        } else if (meta?.isEmpty && meta?.serverSynced) {
+          if (
+            isVerifiedFirebaseAdmin(firebaseUser) &&
+            !hasSeededFirestoreCatalogRef.current.backgrounds
+          ) {
+            hasSeededFirestoreCatalogRef.current.backgrounds = true;
+            if (roomBackgrounds.length > 0) {
+              hasFirestoreCatalogRef.current.backgrounds = true;
+              roomBackgrounds.forEach((bg) =>
+                void publishRoomBackgroundToFirestore(bg).catch(() => {})
+              );
+            }
+          } else if (hasFirestoreCatalogRef.current.backgrounds) {
+            setRoomBackgrounds([]);
+          }
+        }
       },
-      onRooms: (fsRooms) => {
+      onRooms: (fsRooms, meta) => {
         if (fsRooms.length > 0) {
+          hasFirestoreCatalogRef.current.rooms = true;
           firestoreRoomIdsRef.current = new Set(fsRooms.map((r) => r.id));
           setRooms((prev) => {
             const byId = new Map<string, VoiceRoom>();
@@ -926,6 +991,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (!byId.has(r.id)) byId.set(r.id, r);
             });
             return Array.from(byId.values());
+          });
+        } else if (
+          meta?.isEmpty &&
+          meta?.serverSynced &&
+          isVerifiedFirebaseAdmin(firebaseUser) &&
+          !hasSeededFirestoreCatalogRef.current.rooms
+        ) {
+          hasSeededFirestoreCatalogRef.current.rooms = true;
+          rooms.forEach((r) => {
+            firestoreRoomIdsRef.current.add(r.id);
+            void upsertRoomToFirestore(r).catch(() => {});
           });
         }
       },
@@ -955,6 +1031,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               byId.set(p.id, p);
             }
           });
+          return Array.from(byId.values());
+        });
+      },
+      onAgencies: (fsAgencies) => {
+        if (fsAgencies.length === 0) return;
+        setAgencies((prev) => {
+          const byId = new Map<string, Agency>();
+          prev.forEach((a) => byId.set(a.id, a));
+          fsAgencies.forEach((a) => byId.set(a.id, a));
+          return Array.from(byId.values());
+        });
+      },
+      onAgents: (fsAgents) => {
+        if (fsAgents.length === 0) return;
+        setAgents((prev) => {
+          const byId = new Map<string, RechargeAgent>();
+          prev.forEach((a) => byId.set(a.id, a));
+          fsAgents.forEach((a) => byId.set(a.id, a));
           return Array.from(byId.values());
         });
       },
@@ -991,21 +1085,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const incoming = fsTxs.filter((tx) => tx?.id && !seen.has(tx.id));
           return incoming.length > 0 ? [...incoming, ...prev] : prev;
         });
+      },
+      (fsInventory) => {
+        if (fsInventory.length === 0) return;
+        setOwnedStoreInventory((prev) => {
+          const existingMap = { ...(prev[firebaseUser.uid] || {}) };
+          for (const rec of fsInventory) {
+            if (rec?.itemId) {
+              existingMap[rec.itemId] = rec;
+            }
+          }
+          return {
+            ...prev,
+            [firebaseUser.uid]: existingMap,
+          };
+        });
       }
     );
-
-    if (isVerifiedFirebaseAdmin(firebaseUser) && !hasSeededFirestoreCatalogRef.current) {
-      hasSeededFirestoreCatalogRef.current = true;
-      sanitizeRealGifts(gifts).forEach((g) => void publishGiftToFirestore(g).catch(() => {}));
-      sanitizeRealStoreItems(storeItems).forEach((s) =>
-        void publishStoreItemToFirestore(s).catch(() => {})
-      );
-      roomBackgrounds.forEach((bg) => void publishRoomBackgroundToFirestore(bg).catch(() => {}));
-      rooms.forEach((r) => {
-        firestoreRoomIdsRef.current.add(r.id);
-        void upsertRoomToFirestore(r).catch(() => {});
-      });
-    }
 
     return () => {
       unsubCatalogs();
@@ -1060,23 +1156,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const applyMergedCatalog = React.useCallback(() => {
     if (!serverCatalogRef.current.loaded) return;
-    const deletedGiftSet = new Set(serverCatalogRef.current.deletedGiftIds);
-    const mergedGifts = sanitizeRealGifts(
-      serverCatalogRef.current.gifts.filter((g) => g?.id && !deletedGiftSet.has(g.id))
-    );
-    setGifts(mergedGifts.length > 0 ? mergedGifts : [STARTER_DEFAULT_GIFT]);
+    if (!hasFirestoreCatalogRef.current.gifts) {
+      const deletedGiftSet = new Set(serverCatalogRef.current.deletedGiftIds);
+      const mergedGifts = sanitizeRealGifts(
+        serverCatalogRef.current.gifts.filter((g) => g?.id && !deletedGiftSet.has(g.id))
+      );
+      setGifts(mergedGifts.length > 0 ? mergedGifts : [STARTER_DEFAULT_GIFT]);
+    }
 
-    const deletedStoreSet = new Set(serverCatalogRef.current.deletedStoreIds);
-    const mergedStore = sanitizeRealStoreItems(
-      serverCatalogRef.current.storeItems.filter((item) => item?.id && !deletedStoreSet.has(item.id))
-    );
-    setStoreItems(mergedStore);
+    if (!hasFirestoreCatalogRef.current.store) {
+      const deletedStoreSet = new Set(serverCatalogRef.current.deletedStoreIds);
+      const mergedStore = sanitizeRealStoreItems(
+        serverCatalogRef.current.storeItems.filter((item) => item?.id && !deletedStoreSet.has(item.id))
+      );
+      setStoreItems(mergedStore);
+    }
 
-    const deletedBgSet = new Set(serverCatalogRef.current.deletedBackgroundIds);
-    const mergedBgs = serverCatalogRef.current.roomBackgrounds.filter(
-      (bg) => bg?.id && !deletedBgSet.has(bg.id)
-    );
-    setRoomBackgrounds(mergedBgs);
+    if (!hasFirestoreCatalogRef.current.backgrounds) {
+      const deletedBgSet = new Set(serverCatalogRef.current.deletedBackgroundIds);
+      const mergedBgs = serverCatalogRef.current.roomBackgrounds.filter(
+        (bg) => bg?.id && !deletedBgSet.has(bg.id)
+      );
+      setRoomBackgrounds(mergedBgs);
+    }
   }, []);
 
   const lastServerVersionsRef = React.useRef<{ catalog: number; dashboard: number }>({
@@ -1421,6 +1523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const fetchServerCatalogNow = async (): Promise<boolean> => {
+      if (isServerlessModeRef.active) return true;
       try {
         const res = await fetch('/api/catalog', { cache: 'no-store' });
         if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) {
@@ -1436,8 +1539,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           deletedStoreIds?: string[];
           deletedBackgroundIds?: string[];
         };
-        if (data?.mode === 'serverless_cloud') {
+        const isServerlessSnapshot =
+          data?.mode === 'serverless_cloud' ||
+          data?.mode === 'serverless_snapshot' ||
+          data?.mode === 'serverless_api';
+        if (isServerlessSnapshot) {
           isServerlessModeRef.active = true;
+          eventSource?.close();
+          eventSource = null;
+          // On Vercel/serverless, Firestore is the single source of truth; do not overwrite Firestore data with static snapshot
+          if (
+            hasFirestoreCatalogRef.current.gifts ||
+            hasFirestoreCatalogRef.current.store ||
+            hasFirestoreCatalogRef.current.backgrounds
+          ) {
+            return true;
+          }
         }
         if (!closed) {
           handleServerCatalogPayload(data);
@@ -1534,13 +1651,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     });
 
-    // Guarantee instant cross-user gift & command propagation even if SSE/WS is buffered by proxy
+    // Guarantee instant cross-user gift & command propagation on Express host even if SSE/WS is buffered by proxy
     const heartbeatPoll = window.setInterval(() => {
-      if (closed || document.visibilityState !== 'visible') return;
-      if (isServerlessModeRef.active) {
-        void fetchServerCatalogNow();
-        return;
-      }
+      if (closed || document.visibilityState !== 'visible' || isServerlessModeRef.active) return;
       void (async () => {
         try {
           const res = await fetch('/api/health', { cache: 'no-store' });
@@ -1550,8 +1663,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             catalogVersion?: number;
             dashboardVersion?: number;
           };
-          if (health?.mode === 'serverless_cloud') {
+          if (
+            health?.mode === 'serverless_cloud' ||
+            health?.mode === 'serverless_api' ||
+            health?.mode === 'serverless_snapshot'
+          ) {
             isServerlessModeRef.active = true;
+            eventSource?.close();
+            eventSource = null;
             return;
           }
           const catChanged =
@@ -1570,18 +1689,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 5000);
 
     const handleResumeSync = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isServerlessModeRef.active) {
         void fetchServerCatalogNow();
         void fetchServerStateNow();
-        if (!isServerlessModeRef.active && (!eventSource || eventSource.readyState === EventSource.CLOSED)) {
+        if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
           connectCatalogStream();
         }
       }
     };
     const handleOnline = () => {
+      if (isServerlessModeRef.active) return;
       void fetchServerCatalogNow();
       void fetchServerStateNow();
-      if (!isServerlessModeRef.active && (!eventSource || eventSource.readyState === EventSource.CLOSED)) {
+      if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
         connectCatalogStream();
       }
     };

@@ -7,8 +7,9 @@
 *.log
 .env*
 !.env.example
-/data/
-!/src/data/
+/data/admin-auth.json
+/data/catalog.json
+/data/dashboard-state.json
 /.aistudio/
 /public/assets/aistudio/
 bun.lock

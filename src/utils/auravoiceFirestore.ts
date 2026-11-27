@@ -285,6 +285,27 @@ export async function syncCosmeticsEquipToFirestore(
   }
 }
 
+export async function recordInventoryPurchaseToFirestore(
+  uid: string,
+  record: { itemId: string; purchasedAt: string; expiresAt: string }
+): Promise<void> {
+  const cleanUid = safeId(uid, 'user');
+  const cleanItemId = safeId(record.itemId, 'item');
+  const path = `users/${cleanUid}/inventory/${cleanItemId}`;
+  const payload = {
+    id: cleanItemId,
+    userId: cleanUid,
+    itemId: cleanItemId,
+    purchasedAt: clampStr(record.purchasedAt, 40, new Date().toISOString()),
+    expiresAt: clampStr(record.expiresAt, 40, new Date().toISOString()),
+  };
+  try {
+    await setDoc(doc(db, 'users', cleanUid, 'inventory', cleanItemId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function syncWalletToFirestore(
   uid: string,
   wallet: { coins?: number; diamonds?: number; level?: number; vipLevel?: number }
@@ -723,24 +744,36 @@ export async function syncAppConfigToFirestore(
 
 export function subscribeToFirestoreCatalogs(
   callbacks: {
-    onGifts: (gifts: GiftItem[]) => void;
-    onStoreItems: (items: StoreItem[]) => void;
-    onBackgrounds: (bgs: RoomBackground[]) => void;
-    onRooms: (rooms: VoiceRoom[]) => void;
+    onGifts: (gifts: GiftItem[], meta?: { serverSynced: boolean; isEmpty: boolean }) => void;
+    onStoreItems: (items: StoreItem[], meta?: { serverSynced: boolean; isEmpty: boolean }) => void;
+    onBackgrounds: (bgs: RoomBackground[], meta?: { serverSynced: boolean; isEmpty: boolean }) => void;
+    onRooms: (rooms: VoiceRoom[], meta?: { serverSynced: boolean; isEmpty: boolean }) => void;
     onPublicProfiles: (profiles: User[]) => void;
+    onAgencies?: (agencies: Agency[]) => void;
+    onAgents?: (agents: RechargeAgent[]) => void;
     onLuckyConfig: (cfg: LuckyGiftConfig) => void;
     onAgoraConfig: (cfg: AgoraVoiceConfig) => void;
     onGlobalJackpot: (banner: GlobalJackpotBannerState) => void;
   }
 ): () => void {
   const unsubs: Unsubscribe[] = [];
+  let seenGifts = false;
+  let seenStore = false;
+  let seenBackgrounds = false;
+  let seenRooms = false;
 
   unsubs.push(
     onSnapshot(
       query(collection(db, 'gifts'), where('id', '>', ''), limit(200)),
       (snap) => {
         if (!snap.empty) {
-          callbacks.onGifts(snap.docs.map((d) => d.data() as GiftItem));
+          seenGifts = true;
+          callbacks.onGifts(snap.docs.map((d) => d.data() as GiftItem), {
+            serverSynced: !snap.metadata.fromCache,
+            isEmpty: false,
+          });
+        } else if (seenGifts || !snap.metadata.fromCache) {
+          callbacks.onGifts([], { serverSynced: !snap.metadata.fromCache, isEmpty: true });
         }
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'gifts')
@@ -752,7 +785,13 @@ export function subscribeToFirestoreCatalogs(
       query(collection(db, 'store_items'), where('id', '>', ''), limit(200)),
       (snap) => {
         if (!snap.empty) {
-          callbacks.onStoreItems(snap.docs.map((d) => d.data() as StoreItem));
+          seenStore = true;
+          callbacks.onStoreItems(snap.docs.map((d) => d.data() as StoreItem), {
+            serverSynced: !snap.metadata.fromCache,
+            isEmpty: false,
+          });
+        } else if (seenStore || !snap.metadata.fromCache) {
+          callbacks.onStoreItems([], { serverSynced: !snap.metadata.fromCache, isEmpty: true });
         }
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'store_items')
@@ -764,7 +803,13 @@ export function subscribeToFirestoreCatalogs(
       query(collection(db, 'room_backgrounds'), where('id', '>', ''), limit(100)),
       (snap) => {
         if (!snap.empty) {
-          callbacks.onBackgrounds(snap.docs.map((d) => d.data() as RoomBackground));
+          seenBackgrounds = true;
+          callbacks.onBackgrounds(snap.docs.map((d) => d.data() as RoomBackground), {
+            serverSynced: !snap.metadata.fromCache,
+            isEmpty: false,
+          });
+        } else if (seenBackgrounds || !snap.metadata.fromCache) {
+          callbacks.onBackgrounds([], { serverSynced: !snap.metadata.fromCache, isEmpty: true });
         }
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'room_backgrounds')
@@ -776,7 +821,13 @@ export function subscribeToFirestoreCatalogs(
       query(collection(db, 'rooms'), where('ownerId', '>', ''), limit(100)),
       (snap) => {
         if (!snap.empty) {
-          callbacks.onRooms(snap.docs.map((d) => d.data() as VoiceRoom));
+          seenRooms = true;
+          callbacks.onRooms(snap.docs.map((d) => d.data() as VoiceRoom), {
+            serverSynced: !snap.metadata.fromCache,
+            isEmpty: false,
+          });
+        } else if (seenRooms || !snap.metadata.fromCache) {
+          callbacks.onRooms([], { serverSynced: !snap.metadata.fromCache, isEmpty: true });
         }
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'rooms')
@@ -823,6 +874,36 @@ export function subscribeToFirestoreCatalogs(
       (error) => handleFirestoreError(error, OperationType.LIST, 'public_profiles')
     )
   );
+
+  if (callbacks.onAgencies) {
+    const emitAgencies = callbacks.onAgencies;
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'agencies'), where('id', '>', ''), limit(100)),
+        (snap) => {
+          if (!snap.empty) {
+            emitAgencies(snap.docs.map((d) => d.data() as Agency));
+          }
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'agencies')
+      )
+    );
+  }
+
+  if (callbacks.onAgents) {
+    const emitAgents = callbacks.onAgents;
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'agents'), where('id', '>', ''), limit(100)),
+        (snap) => {
+          if (!snap.empty) {
+            emitAgents(snap.docs.map((d) => d.data() as RechargeAgent));
+          }
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'agents')
+      )
+    );
+  }
 
   unsubs.push(
     onSnapshot(
@@ -877,7 +958,8 @@ export function subscribeToFirestoreCatalogs(
 export function subscribeToOwnUserAndTransactions(
   firebaseUser: FirebaseUser,
   onUserDoc: (user: Partial<User>) => void,
-  onTransactions: (txs: Transaction[]) => void
+  onTransactions: (txs: Transaction[]) => void,
+  onInventory?: (records: { itemId: string; purchasedAt: string; expiresAt: string }[]) => void
 ): () => void {
   const uid = safeId(firebaseUser.uid, 'user');
   const unsubs: Unsubscribe[] = [];
@@ -909,6 +991,33 @@ export function subscribeToOwnUserAndTransactions(
       (error) => handleFirestoreError(error, OperationType.LIST, 'transactions')
     )
   );
+
+  if (onInventory) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'users', uid, 'inventory'), where('userId', '==', uid), limit(100)),
+        (snap) => {
+          if (!snap.empty) {
+            onInventory(
+              snap.docs.map((d) => {
+                const data = d.data() as {
+                  itemId?: string;
+                  purchasedAt?: string;
+                  expiresAt?: string;
+                };
+                return {
+                  itemId: data.itemId || d.id,
+                  purchasedAt: data.purchasedAt || new Date().toISOString(),
+                  expiresAt: data.expiresAt || new Date().toISOString(),
+                };
+              })
+            );
+          }
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/inventory`)
+      )
+    );
+  }
 
   return () => {
     unsubs.forEach((u) => {

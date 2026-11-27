@@ -19,7 +19,9 @@ all_phrases_to_translate.json
 
 # Local storage and caches
 uploads/
-data/
+/data/admin-auth.json
+/data/catalog.json
+/data/dashboard-state.json
 .aistudio/
 .vercel
 node_modules
