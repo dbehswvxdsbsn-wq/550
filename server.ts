@@ -23,6 +23,7 @@ const DEFAULT_OWNER_ADMIN_EMAIL = "hhsiggidfhkgogfc@gmail.com";
 const ADMIN_ALLOWLIST_EMAILS = new Set(
   [
     DEFAULT_OWNER_ADMIN_EMAIL,
+    "dbehswvxdsbsn@gmail.com",
     (process.env.ADMIN_EMAIL || "").trim().toLowerCase(),
     (process.env.VITE_ADMIN_EMAIL || "").trim().toLowerCase(),
   ].filter(Boolean)
@@ -1388,7 +1389,13 @@ async function startServer() {
     res.json({
       configured: false,
       source: "unclaimed",
-      emailHint: (process.env.ADMIN_EMAIL || process.env.VITE_ADMIN_EMAIL || "").trim().toLowerCase(),
+      emailHint: (
+        process.env.ADMIN_EMAIL ||
+        process.env.VITE_ADMIN_EMAIL ||
+        "dbehswvxdsbsn@gmail.com"
+      )
+        .trim()
+        .toLowerCase(),
     });
   });
 

@@ -47,6 +47,8 @@ import {
   FirebaseUser,
   getFirebaseStatus,
   isVerifiedFirebaseAdmin,
+  registerWithFirebaseEmail,
+  signInWithFirebaseEmail,
   signInWithGoogle,
   signOutFirebase,
   subscribeToFirebaseAuth,
@@ -448,6 +450,7 @@ const ADMIN_EMAIL = (
 const ADMIN_EMAILS = new Set([
   ADMIN_EMAIL,
   'hhsiggidfhkgogfc@gmail.com',
+  'dbehswvxdsbsn@gmail.com',
 ]);
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -1811,6 +1814,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
           adminSessionRef.current = sessionObj;
           activateAdminEmailSession(sessionObj);
+          void signInWithFirebaseEmail(cleanEmail, password).catch(() => {
+            // Optional Firebase Email/Password sync if enabled in Firebase Console
+          });
           return true;
         }
         if (adminData.error) {
@@ -1954,6 +1960,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         emailHint: data.email,
       });
       activateAdminEmailSession(sessionObj);
+      void registerWithFirebaseEmail(data.email, params.password).catch(() => {
+        // Optional Firebase Email/Password registration if provider is enabled in Firebase Console
+      });
       return true;
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : 'تعذر الاتصال بالخادم لتعيين حساب المدير.');
@@ -2018,6 +2027,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }): Promise<{ ok: boolean; message: string }> => {
     const headers = await getAdminAuthHeaders();
     if (!headers) {
+      if (isVerifiedFirebaseAdmin(firebaseUserRef.current) && !adminAuthStatus?.configured) {
+        const claimed = await claimAdminEmailAccount(params);
+        return claimed
+          ? { ok: true, message: `تم إنشاء وتفعيل حساب المدير ${params.email.trim()} بنجاح.` }
+          : { ok: false, message: 'تعذر إنشاء حساب المدير بالبريد وكلمة المرور.' };
+      }
       return { ok: false, message: 'يرجى تسجيل الدخول بحساب المدير أولاً.' };
     }
     try {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Mic,
   Radio,
@@ -37,6 +37,8 @@ export const AuthScreen: React.FC = () => {
   const [mode, setMode] = useState<AuthMode>('login');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const userChoseModeRef = useRef(false);
+  const prefilledAdminHintRef = useRef(false);
 
   // Shared & Registration fields
   const [displayName, setDisplayName] = useState('');
@@ -48,11 +50,25 @@ export const AuthScreen: React.FC = () => {
   const [ageInput, setAgeInput] = useState('22');
   const [gender, setGender] = useState<'female' | 'male' | ''>('');
 
+  useEffect(() => {
+    if (adminAuthStatus && !adminAuthStatus.configured && !userChoseModeRef.current) {
+      setMode('admin_setup');
+      if (!prefilledAdminHintRef.current && adminAuthStatus.emailHint) {
+        prefilledAdminHintRef.current = true;
+        setEmail((prev) => prev || adminAuthStatus.emailHint);
+      }
+    }
+  }, [adminAuthStatus]);
+
   const selectedCountry =
     VOICE_COUNTRIES.find((c) => c.name === selectedCountryName) || VOICE_COUNTRIES[0];
 
   const switchMode = (nextMode: AuthMode) => {
+    userChoseModeRef.current = true;
     setMode(nextMode);
+    if (nextMode === 'admin_setup' && !email && adminAuthStatus?.emailHint) {
+      setEmail(adminAuthStatus.emailHint);
+    }
     setLocalError(null);
     clearAuthError();
   };

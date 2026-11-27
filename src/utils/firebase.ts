@@ -3,6 +3,9 @@ import {
   getAuth,
   Auth,
   GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
   signInWithPopup,
   signOut,
   onAuthStateChanged,
@@ -186,6 +189,27 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export async function signInWithGoogle(): Promise<FirebaseUser> {
   const credential = await signInWithPopup(auth, googleProvider);
+  return credential.user;
+}
+
+export async function registerWithFirebaseEmail(
+  email: string,
+  password: string
+): Promise<FirebaseUser> {
+  const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  if (credential.user && !credential.user.emailVerified) {
+    void sendEmailVerification(credential.user).catch(() => {
+      // ignore optional verification email failure
+    });
+  }
+  return credential.user;
+}
+
+export async function signInWithFirebaseEmail(
+  email: string,
+  password: string
+): Promise<FirebaseUser> {
+  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
   return credential.user;
 }
 
